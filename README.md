@@ -2,7 +2,7 @@
 
 方眼紙のようにグリッドに沿ってのみ描ける、アーキテクチャ図・フロー図向けの描画アプリ。
 
-**すぐ使う: https://griddraw-2nl.pages.dev/** （Chrome 推奨。インストール不要）
+**すぐ使う: https://griddraw-app.pages.dev/** （Chrome 推奨。インストール不要）
 
 ## 特徴
 

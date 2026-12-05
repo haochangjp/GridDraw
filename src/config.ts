@@ -4,8 +4,10 @@
 // ショートカットの主キーは macOS では Command（⌘）、それ以外は Ctrl を使う。
 // アプリ側の判定（e.ctrlKey || e.metaKey）は両対応なので、ここは表示文言だけを切り替える。
 export function isMac(): boolean {
+  // Node 20 以前には navigator が無い（単体テストの実行環境）。その場合は Mac 以外として扱う。
+  if (typeof navigator === "undefined") return false;
   const platform =
-    (navigator as { userAgentData?: { platform?: string } }).userAgentData?.platform ?? navigator.platform;
+    (navigator as { userAgentData?: { platform?: string } }).userAgentData?.platform ?? navigator.platform ?? "";
   return /Mac/i.test(platform);
 }
 
