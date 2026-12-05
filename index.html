@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>GridDraw — 方眼描画エディタ</title>
+    <!-- ファビコン: 方眼紙に四角＋ペンカーソル（単一ファイル配布を保つため data URI でインライン） -->
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23ffffff'/%3E%3Cpath d='M8 0V32M16 0V32M24 0V32M0 8H32M0 16H32M0 24H32' stroke='%23c2cede' stroke-width='1'/%3E%3Crect x='8' y='8' width='16' height='8' fill='%23ffffff' stroke='%23111827' stroke-width='2.5' stroke-linejoin='round'/%3E%3Cpath d='M5 24h6M8 21v6' stroke='%232563eb' stroke-width='2'/%3E%3C/svg%3E"
+    />
+  </head>
+  <body>
+    <div id="app">
+      <div id="toolbar">
+        <button id="btn-new" title="図を消去して新規作成（保存先のファイル名も解除）">新規</button>
+        <button id="btn-open" title="SVG を開く (Ctrl+O)">開く</button>
+        <button id="btn-save" title="上書き保存 (Ctrl+S)">保存</button>
+        <button id="btn-save-as" title="名前を付けて保存 (Ctrl+Shift+S)">別名保存</button>
+        <button id="btn-png" title="PNG をクリップボードへコピー (Ctrl+Shift+C)">PNG</button>
+        <select id="png-bg" title="PNG コピーの背景（Slack のダークモード等では白背景が読みやすい）">
+          <option value="white">白背景</option>
+          <option value="transparent">透明背景</option>
+        </select>
+        <span class="sep"></span>
+        <button id="btn-undo" title="元に戻す (Ctrl+Z)">↶ 元に戻す</button>
+        <button id="btn-redo" title="やり直す (Ctrl+Y)">↷ やり直す</button>
+        <span class="sep"></span>
+        <button id="btn-zoom" title="クリックで 100% に戻す">100%</button>
+        <span class="sep"></span>
+        <label class="pitch-label" for="grid-pitch" title="方眼の間隔（操作の最小単位）。図形の座標は変わらず、動かせる間隔だけが変わる">方眼</label>
+        <select id="grid-pitch" title="方眼の間隔を変更（1pt = 最小単位）"></select>
+        <span class="sep"></span>
+        <span
+          id="file-name"
+          class="file-name"
+          title="現在編集中のファイル名（ブラウザの制限でフルパスは表示できません）"
+          >（未保存）</span
+        >
+        <span class="spacer"></span>
+        <button id="btn-help" title="コマンド一覧の表示/非表示 (F1)">？ 一覧</button>
+      </div>
+      <div id="main">
+      <div id="canvas-wrap">
+        <svg id="canvas" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <pattern id="grid-pattern" patternUnits="userSpaceOnUse" width="80" height="80">
+              <path id="grid-minor" fill="none" stroke="#e5e7eb" stroke-width="1" d="" />
+              <path id="grid-major" fill="none" stroke="#cbd5e1" stroke-width="1.4" d="" />
+            </pattern>
+            <marker
+              id="arrowhead"
+              viewBox="0 0 10 10"
+              refX="9"
+              refY="5"
+              markerWidth="7"
+              markerHeight="7"
+              orient="auto-start-reverse"
+              markerUnits="strokeWidth"
+            >
+              <path d="M 0 0 L 10 5 L 0 10 z" fill="context-stroke" />
+            </marker>
+          </defs>
+          <g id="world">
+            <rect id="grid-rect" fill="url(#grid-pattern)" x="0" y="0" width="0" height="0" />
+            <g id="elements"></g>
+            <g id="overlay"></g>
+          </g>
+        </svg>
+        <div id="shape-switch" hidden>
+          <button type="button" data-kind="polygon" title="長方形">▭ 長方形</button>
+          <button type="button" data-kind="ellipse" title="楕円">◯ 楕円</button>
+          <button type="button" data-kind="cylinder" title="円柱">⛁ 円柱</button>
+          <button type="button" data-kind="brace-left" title="左中括弧">{ 左中括弧</button>
+          <button type="button" data-kind="brace-right" title="右中括弧">} 右中括弧</button>
+        </div>
+        <div id="text-style-bar" hidden>
+          <div class="style-group" data-style-group="stroke" aria-label="線色">
+            <span class="style-label">線</span>
+            <button class="style-color" type="button" data-style-stroke="#111827" title="黒"></button>
+            <button class="style-color" type="button" data-style-stroke="#6b7280" title="灰"></button>
+            <button class="style-color" type="button" data-style-stroke="#2563eb" title="青"></button>
+            <button class="style-color" type="button" data-style-stroke="#dc2626" title="赤"></button>
+            <button class="style-color" type="button" data-style-stroke="#16a34a" title="緑"></button>
+            <button class="style-color" type="button" data-style-stroke="#ea580c" title="橙"></button>
+          </div>
+          <div class="style-group" data-style-group="width" aria-label="線幅">
+            <span class="style-label">幅</span>
+            <button type="button" data-style-width="1" title="細">細</button>
+            <button type="button" data-style-width="2" title="中">中</button>
+            <button type="button" data-style-width="3" title="太">太</button>
+          </div>
+          <div class="style-group" data-style-group="dash" aria-label="線種">
+            <span class="style-label">線種</span>
+            <button type="button" data-style-dash="solid" title="実線">実</button>
+            <button type="button" data-style-dash="dashed" title="破線">破</button>
+            <button type="button" data-style-dash="dotted" title="点線">点</button>
+          </div>
+          <div class="style-group" data-style-group="fill" aria-label="塗り色">
+            <span class="style-label">塗り</span>
+            <button class="style-color" type="button" data-style-fill="#ffffff" title="白"></button>
+            <button class="style-color style-color-none" type="button" data-style-fill="none" title="透明"></button>
+            <button class="style-color" type="button" data-style-fill="#dbeafe" title="淡青"></button>
+            <button class="style-color" type="button" data-style-fill="#dcfce7" title="淡緑"></button>
+            <button class="style-color" type="button" data-style-fill="#fef9c3" title="淡黄"></button>
+            <button class="style-color" type="button" data-style-fill="#fee2e2" title="淡赤"></button>
+          </div>
+          <div class="style-group" data-style-group="text" aria-label="文字スタイル">
+            <span class="style-label">文字</span>
+            <button type="button" data-text-size="down" title="文字を 1 段階小さく">A−</button>
+            <span id="text-size-value" title="文字サイズ（px）"></span>
+            <button type="button" data-text-size="up" title="文字を 1 段階大きく">A＋</button>
+            <button type="button" data-text-toggle="bold" title="太字"><strong>B</strong></button>
+            <button type="button" data-text-toggle="italic" title="斜体"><em>I</em></button>
+            <button type="button" data-text-align="left" title="左寄せ">左</button>
+            <button type="button" data-text-align="center" title="中央寄せ">中</button>
+            <button type="button" data-text-align="right" title="右寄せ">右</button>
+          </div>
+          <div class="style-group" data-style-group="z" aria-label="Z順">
+            <button type="button" data-z-order="front" title="前面へ">前面</button>
+            <button type="button" data-z-order="back" title="背面へ">背面</button>
+          </div>
+        </div>
+      </div>
+      <aside id="help-panel" hidden></aside>
+      </div>
+      <div id="statusbar">
+        <span id="status-pos">(0, 0)</span>
+        <span id="status-mode">選択モード</span>
+        <span id="status-count">要素: 0</span>
+        <span id="status-msg"></span>
+        <span id="status-hint"></span>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
