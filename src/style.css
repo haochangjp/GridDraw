@@ -220,6 +220,21 @@ body {
   box-shadow: 0 0 0 2px #fff, 0 0 0 3px #2563eb;
 }
 
+.app-title {
+  font-weight: 600;
+  color: #374151;
+  white-space: nowrap;
+  padding: 0 2px;
+}
+
+/* 幅が狭いとボタンの文字が折り返すので、アプリ名は幅に余裕があるときだけ出す */
+@media (max-width: 1040px) {
+  .app-title,
+  .app-title + .sep {
+    display: none;
+  }
+}
+
 .spacer {
   margin-left: auto;
 }
