@@ -46,6 +46,9 @@ const ALIGN_WORD: Record<string, string> = { left: "寄せ左", center: "寄せ�
 const LABEL_POS_WORD: Record<string, string> = { top: "ラベル上", bottom: "ラベル下", left: "ラベル左", right: "ラベル右" };
 const FALLBACK_NAME = { shape: "box", text: "text", group: "group" } as const;
 const NAME_LENGTH = 16; // ラベルから作る名前の最大長
+// 書き出す座標の上限（絶対値）。取り込み側は安全な整数（2^53 未満）しか受け付けず、テキストは推定の高さを足した
+// 下端まで検査する。高さの分の余裕を残して、上限を低めに取る
+const COORD_LIMIT = 2 ** 50;
 
 // 図形を「幅x高 位置(x,y)」で表せる矩形として読む。箱型の図形（楕円・円柱・中括弧）は外接矩形で持っている。
 // 自由多角形は、頂点が外接矩形の 4 隅と一致する場合だけ長方形として扱う。
@@ -65,9 +68,10 @@ function rectOf(shape: ShapeEl): Rect | null {
   return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
 }
 
-// 取り込み側は改行を \n だけで扱う（\r は読み捨てる）ので、書き出しでも \n にそろえる
+// 取り込み側は改行を \n だけで扱う（\r は読み捨てる）ので、書き出しでも \n にそろえる。
+// 行ごとに変換してから連結する（行末の \r と行の区切りが \r\n としてまとめられ、改行が 1 つ減るのを避ける）
 function bodyText(body: TextBody | undefined): string {
-  return body ? stripXmlInvalid(body.lines.join("\n")).replace(/\r\n?/g, "\n") : "";
+  return body ? stripXmlInvalid(body.lines.map((l) => l.replace(/\r\n?/g, "\n")).join("\n")) : "";
 }
 
 // GDL の文字列リテラル（"…"）。取り込み側の字句規則（\\ \" \n）に合わせてエスケープする
@@ -201,14 +205,14 @@ export function exportGdl(elements: readonly El[], doc: Pick<Doc, "pitch">): Gdl
   const shiftX = minX < 0 ? Math.ceil(-minX / unit) * unit : 0;
   const shiftY = minY < 0 ? Math.ceil(-minY / unit) * unit : 0;
   if (shiftX || shiftY) notes.push("負の座標を含むため、全体を平行移動して書き出しました（要素どうしの位置関係は変わりません）");
-  // 取り込み側は安全な整数の範囲しか受け付けない。平行移動後の座標や箱の右下がそれを超える図は書き出さない
+  // 取り込み側が受け付けない大きさの座標（平行移動後。箱の右下・テキストの右端を含む）を持つ図は書き出さない
   const extent = [
     ...[...shapes.values()].flatMap((r) => [r.x + shiftX, r.y + shiftY, r.x + r.w + shiftX, r.y + r.h + shiftY]),
     ...texts.flatMap((t) => [t.pos.x + shiftX, t.pos.y + shiftY, t.pos.x + shiftX + (t.width ?? TEXT_WIDTH_DEFAULT)]),
     ...lines.flatMap((l) => l.points.flatMap((p) => [p.x + shiftX, p.y + shiftY])),
   ];
-  if (!extent.every((v) => Number.isSafeInteger(v))) {
-    return { text: "", count: 0, notes: [...notes, "座標が大きすぎるため GDL にできません（安全な整数の範囲を超えます）"] };
+  if (!extent.every((v) => Number.isInteger(v) && Math.abs(v) <= COORD_LIMIT)) {
+    return { text: "", count: 0, notes: [...notes, "座標が大きすぎるため GDL にできません"] };
   }
   const cell = (pt: number): number => pt / unit;
   const at = (p: GridPt): string => `(${cell(p.x + shiftX)},${cell(p.y + shiftY)})`;

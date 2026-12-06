@@ -136,11 +136,19 @@ describe("GDL 書き出し: 手で直した図", () => {
     expect(other.ok && other.elements.map(normalize)).toEqual([{ ...els[0], name: "box1" }, els[1], els[2]].map(normalize));
   });
 
-  it("安全な整数の範囲を超える座標は書き出さず、知らせる", () => {
-    const far = line("l", [[-Number.MAX_SAFE_INTEGER, 0], [Number.MAX_SAFE_INTEGER, 0]]);
-    const res = exportGdl([far], { pitch: PITCH });
-    expect(res.text).toBe("");
-    expect(res.notes.join()).toContain("座標が大きすぎる");
+  it("取り込み側が受け付けない大きさの座標は書き出さず、知らせる", () => {
+    for (const el of [
+      line("l", [[-Number.MAX_SAFE_INTEGER, 0], [Number.MAX_SAFE_INTEGER, 0]]),
+      text("t", 0, Number.MAX_SAFE_INTEGER, "下端が範囲を超えるテキスト"),
+      box("b", 2 ** 50, 0, 8, 8),
+    ]) {
+      const res = exportGdl([el], { pitch: PITCH });
+      expect(res.text).toBe("");
+      expect(res.notes.join()).toContain("座標が大きすぎる");
+    }
+    // 上限ちょうどまでは書き出せて、取り込み直せる
+    const edge = text("t", 2 ** 50 - 64, 2 ** 50, "上限のテキスト");
+    expect(roundTrip([edge]).map(normalize)).toEqual([edge].map(normalize));
   });
 
   it("名前の無い箱はラベルから名前を作り、重複は番号で区別する", () => {
@@ -188,6 +196,9 @@ describe("GDL 書き出し: 手で直した図", () => {
   it("文字列の中の CR は改行にそろえる", () => {
     const back = roundTrip([text("t", 0, 0, "x", { body: { lines: ["1行目\r\n2行目", "3行目\r"], size: "M" } })]);
     expect((back[0] as TextEl).body.lines).toEqual(["1行目", "2行目", "3行目", ""]);
+    // 行末の CR と行の区切りを 1 つの改行にまとめない
+    const kept = roundTrip([text("t", 0, 0, "x", { body: { lines: ["A\r", "B"], size: "M" } })]);
+    expect((kept[0] as TextEl).body.lines).toEqual(["A", "", "B"]);
   });
 
   it("文字列の特殊文字をエスケープする", () => {

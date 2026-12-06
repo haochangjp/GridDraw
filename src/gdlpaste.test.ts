@@ -149,4 +149,16 @@ describe("GDL の貼り付けとアプリ内コピー", () => {
     await internals.paste();
     expect(count()).toBe(6); // アプリ内コピーの 1 要素ではなく、GDL の 2 要素
   });
+
+  it("GDL でコピーした後にアプリ内でコピーしたら、次の貼り付けはアプリ内でコピーした要素になる", async () => {
+    const { app, internals, count } = makeApp();
+    osClipboard = GDL2;
+    await internals.paste();
+    app.selection = [];
+    await internals.copyGdlToClipboard(); // 取り込んだものと同じ内容でも、初めて見る内容でも同じ扱い
+    app.selection = [app.doc.elements[0].id];
+    internals.copySelection();
+    await internals.paste();
+    expect(count()).toBe(3); // GDL（2 要素）ではなく、最後にコピーした 1 要素
+  });
 });

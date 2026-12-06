@@ -1418,8 +1418,9 @@ export class App {
     try {
       if (!navigator.clipboard?.writeText) throw new Error("Clipboard API が使えません");
       await navigator.clipboard.writeText(res.text);
-      // 以前に貼り付けた GDL と同じテキストでも、いまコピーしたものが最新。アプリ内コピーより優先して貼り付ける
-      this.gdlPasted = null;
+      // いまコピーした GDL が「最後にコピーしたもの」になる。時刻を記録しておき、これより前のアプリ内コピーには
+      // GDL を、これより後のアプリ内コピーにはそちらを優先して貼り付ける（paste の判定と対）
+      this.gdlPasted = { text: res.text, at: Date.now() };
     } catch (err) {
       console.warn(err);
       downloadBlob(new Blob([res.text], { type: "text/plain" }), "griddraw.gdl.txt");
