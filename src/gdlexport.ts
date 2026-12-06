@@ -2,11 +2,12 @@
 // 元の GDL の書き方（部品・相対配置・参照による線）は復元しない。位置はすべて絶対座標、線はすべて座標折れ線で書く。
 // 取り込み時に記録した名前（El.name）は再利用する。DOM 非依存の純粋な変換。
 
-import { FILL_NAMES, SHAPE_KIND_NAMES, STROKE_NAMES, isGdlId } from "./gdl";
+import { FILL_NAMES, SHAPE_KIND_NAMES, STROKE_NAMES, isGdlId, normalizeGdlWord } from "./gdl";
 import { TEXT_WIDTH_DEFAULT } from "./config";
 import {
   DEFAULT_FILL,
   DEFAULT_STROKE,
+  NAME_MAX,
   PITCH_MAX,
   stripXmlInvalid,
   type Doc,
@@ -64,8 +65,9 @@ function rectOf(shape: ShapeEl): Rect | null {
   return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
 }
 
+// 取り込み側は改行を \n だけで扱う（\r は読み捨てる）ので、書き出しでも \n にそろえる
 function bodyText(body: TextBody | undefined): string {
-  return body ? stripXmlInvalid(body.lines.join("\n")) : "";
+  return body ? stripXmlInvalid(body.lines.join("\n")).replace(/\r\n?/g, "\n") : "";
 }
 
 // GDL の文字列リテラル（"…"）。取り込み側の字句規則（\\ \" \n）に合わせてエスケープする
@@ -104,15 +106,16 @@ function crossesInside(a: GridPt, b: GridPt, r: Rect): boolean {
 function labelName(text: string): string {
   const firstLine = text.split("\n").find((l) => l.trim() !== "") ?? "";
   const letters = Array.from(firstLine.replace(/^\s*(#{1,2}|-)\s+/, "")).filter((c) => /[\p{L}\p{N}_]/u.test(c));
-  return letters.slice(0, NAME_LENGTH).join("");
+  return normalizeGdlWord(letters.slice(0, NAME_LENGTH).join(""));
 }
 
 export function exportGdl(elements: readonly El[], doc: Pick<Doc, "pitch">): GdlExportResult {
   const notes: string[] = [];
   const shapes = new Map<ShapeEl, Rect>();
   const texts: TextEl[] = [];
-  const lines: { el: LineEl; points: GridPt[]; top: number }[] = [];
-  const shapeTop = new Map<ShapeEl, number>(); // 図形が属するトップレベル要素の位置（線との前後判定用）
+  const lines: { el: LineEl; points: GridPt[]; order: number }[] = [];
+  const shapeOrder = new Map<ShapeEl, number>(); // 描画順（グループの中も含めた通し番号。線との前後判定用）
+  let order = 0;
   const keptGroups = new Set<GroupEl>();
   let freePolygons = 0;
   let emptyTexts = 0;
@@ -120,7 +123,7 @@ export function exportGdl(elements: readonly El[], doc: Pick<Doc, "pitch">): Gdl
   let groupedLines = 0;
 
   // ---- 1. 書き出せる要素を拾う ----
-  const collect = (el: El, top: number, inGroup: boolean): boolean => {
+  const collect = (el: El, inGroup: boolean): boolean => {
     if (el.type === "shape") {
       const rect = rectOf(el);
       if (!rect) {
@@ -128,7 +131,7 @@ export function exportGdl(elements: readonly El[], doc: Pick<Doc, "pitch">): Gdl
         return false;
       }
       shapes.set(el, rect);
-      shapeTop.set(el, top);
+      shapeOrder.set(el, order++);
       return true;
     }
     if (el.type === "text") {
@@ -146,15 +149,15 @@ export function exportGdl(elements: readonly El[], doc: Pick<Doc, "pitch">): Gdl
         return false;
       }
       if (inGroup) groupedLines++;
-      lines.push({ el, points, top });
+      lines.push({ el, points, order: order++ });
       return false; // 線は組のメンバーにできない
     }
     let members = 0;
-    for (const child of el.children) if (collect(child, top, true)) members++;
+    for (const child of el.children) if (collect(child, true)) members++;
     if (members > 0) keptGroups.add(el);
     return members > 0;
   };
-  elements.forEach((el, i) => collect(el, i, false));
+  elements.forEach((el) => collect(el, false));
 
   if (freePolygons) notes.push(`長方形でない多角形 ${freePolygons} 個は GDL で表せないため、書き出していません`);
   if (emptyTexts) notes.push(`内容が空のテキスト ${emptyTexts} 個は書き出していません`);
@@ -198,10 +201,24 @@ export function exportGdl(elements: readonly El[], doc: Pick<Doc, "pitch">): Gdl
   const shiftX = minX < 0 ? Math.ceil(-minX / unit) * unit : 0;
   const shiftY = minY < 0 ? Math.ceil(-minY / unit) * unit : 0;
   if (shiftX || shiftY) notes.push("負の座標を含むため、全体を平行移動して書き出しました（要素どうしの位置関係は変わりません）");
+  // 取り込み側は安全な整数の範囲しか受け付けない。平行移動後の座標や箱の右下がそれを超える図は書き出さない
+  const extent = [
+    ...[...shapes.values()].flatMap((r) => [r.x + shiftX, r.y + shiftY, r.x + r.w + shiftX, r.y + r.h + shiftY]),
+    ...texts.flatMap((t) => [t.pos.x + shiftX, t.pos.y + shiftY, t.pos.x + shiftX + (t.width ?? TEXT_WIDTH_DEFAULT)]),
+    ...lines.flatMap((l) => l.points.flatMap((p) => [p.x + shiftX, p.y + shiftY])),
+  ];
+  if (!extent.every((v) => Number.isSafeInteger(v))) {
+    return { text: "", count: 0, notes: [...notes, "座標が大きすぎるため GDL にできません（安全な整数の範囲を超えます）"] };
+  }
   const cell = (pt: number): number => pt / unit;
   const at = (p: GridPt): string => `(${cell(p.x + shiftX)},${cell(p.y + shiftY)})`;
 
   // ---- 3. 名前 ----
+  // 取り込み時の字句解析と同じ変換をかけた形で扱う（「A１」と「A1」は読むと同じ名前になる）
+  const storedName = (el: El): string | undefined => {
+    const name = (el as ShapeEl | TextEl | GroupEl).name;
+    return name === undefined ? undefined : normalizeGdlWord(name);
+  };
   // 記録済みの名前を先に確定し（図の中で重複していれば先に出たものを優先）、残りはラベルから作る
   const names = new Map<El, string>();
   const taken = new Set<string>();
@@ -216,7 +233,7 @@ export function exportGdl(elements: readonly El[], doc: Pick<Doc, "pitch">): Gdl
   };
   elements.forEach((el) => walkNamed(el, false));
   for (const el of named) {
-    const stored = (el as ShapeEl | TextEl | GroupEl).name;
+    const stored = storedName(el);
     if (stored !== undefined && isGdlId(stored) && !taken.has(stored)) {
       names.set(el, stored);
       taken.add(stored);
@@ -224,13 +241,19 @@ export function exportGdl(elements: readonly El[], doc: Pick<Doc, "pitch">): Gdl
   }
   for (const el of named) {
     if (names.has(el)) continue;
-    const stored = (el as ShapeEl | TextEl | GroupEl).name;
+    const stored = storedName(el);
     const fromLabel = el.type === "shape" ? labelName(bodyText(el.label)) : el.type === "text" ? labelName(bodyText(el.body)) : "";
     const candidates = [stored, fromLabel].filter((s): s is string => !!s && isGdlId(s));
     const base = candidates[0] ?? FALLBACK_NAME[el.type as "shape" | "text" | "group"];
     // 候補が重複したときは 2 から番号を足す（web, web_2, …）。候補が無い要素は box1, box2, … と番号を振る
+    // 番号を足しても記録できる長さ（NAME_MAX）に収める
     let name = candidates.length ? base : `${base}1`;
-    for (let n = 2; taken.has(name); n++) name = candidates.length ? `${base}_${n}` : `${base}${n}`;
+    for (let n = 2; taken.has(name); n++) {
+      const suffix = candidates.length ? `_${n}` : `${n}`;
+      let head = base;
+      while (head.length + suffix.length > NAME_MAX) head = Array.from(head).slice(0, -1).join("");
+      name = head + suffix;
+    }
     names.set(el, name);
     taken.add(name);
   }
@@ -309,7 +332,7 @@ export function exportGdl(elements: readonly El[], doc: Pick<Doc, "pitch">): Gdl
   // 線は取り込み時に必ず背面へ回るので、箱のあとにまとめて書く（線どうしの前後は Z 順のまま）
   if (lines.length && out.length) out.push("");
   let frontLines = 0;
-  for (const { el, points, top } of lines) {
+  for (const { el, points, order: lineOrder } of lines) {
     const last = points.length - 2;
     let stmt = `線 ${at(points[0])}`;
     for (let i = 0; i <= last; i++) {
@@ -321,7 +344,7 @@ export function exportGdl(elements: readonly El[], doc: Pick<Doc, "pitch">): Gdl
     // 塗りのある図形の手前を横切っている線は、GDL にすると図形の後ろに隠れる
     const covers = [...shapes].some(
       ([shape, r]) =>
-        shapeTop.get(shape)! < top &&
+        shapeOrder.get(shape)! < lineOrder &&
         shape.style.fill !== "none" &&
         points.some((p, i) => i > 0 && crossesInside(points[i - 1], p, r)),
     );

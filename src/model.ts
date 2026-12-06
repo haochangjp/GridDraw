@@ -218,6 +218,12 @@ function normalizeElementStyles(value: unknown): unknown {
   const element = value as Record<string, unknown>;
   const normalized: Record<string, unknown> = { ...element };
   if ("style" in element) normalized.style = normalizeStyle(element.style);
+  // name は v0.20 で追加した任意項目。それ以前のデータに偶然残っていた無効な値（文字列でない・長すぎる・
+  // 名前を持たない線に付いている）で文書全体を読めなくしないよう、読み込み時に捨てる
+  if ("name" in element) {
+    const name = element.name;
+    if (typeof name !== "string" || name.length > NAME_MAX || element.type === "line") delete normalized.name;
+  }
   if (Array.isArray(element.children)) normalized.children = element.children.map(normalizeElementStyles);
   return normalized;
 }

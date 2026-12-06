@@ -160,6 +160,12 @@ export function isGdlId(name: string): boolean {
   return isId({ v: name, s: false });
 }
 
+// 文字列の外側に書いた語が、取り込み時の字句解析でどう読まれるか（全角数字 → 半角 など。§2.2）。
+// 書き出し側は、この変換後の形で名前の妥当性と重複を判定する（変換前は別でも、読むと同じ名前になるものがある）
+export function normalizeGdlWord(word: string): string {
+  return Array.from(word, (c) => NORMALIZE_MAP.get(c) ?? c).join("");
+}
+
 // 取り込んだ要素に GDL 上の名前を記録する。長すぎる名前は記録しない（保存データの検証上限。model.NAME_MAX）
 function withName<T extends El>(el: T, name: string): T {
   if (el.type !== "line" && name.length <= NAME_MAX) el.name = name;

@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { compileGdl } from "./gdl";
 import { exportGdl } from "./gdlexport";
 import { TEXT_WIDTH_DEFAULT } from "./config";
-import { defaultLineStyle, defaultShapeStyle, isValidEl, type El, type LineEl, type ShapeEl, type TextEl } from "./model";
+import { defaultLineStyle, defaultShapeStyle, isValidEl, migrateDoc, type El, type LineEl, type ShapeEl, type TextEl } from "./model";
 
 const sources = import.meta.glob("../examples/*.gdl", { query: "?raw", import: "default", eager: true }) as Record<
   string,
@@ -112,11 +112,35 @@ describe("GDL 書き出し: 手で直した図", () => {
   });
 
   it("負の座標は全体を平行移動し、その旨を知らせる", () => {
-    const els: El[] = [box("a", -24, -8, 32, 16), box("b", 40, 8, 32, 16)];
+    const els: El[] = [box("a", -24, -8, 32, 16), box("b", 40, 8, 32, 16), line("l", [[-20, 30], [72, -4]]), text("t", -3, 50, "文")];
     const res = exportGdl(els, { pitch: PITCH });
+    expect(res.text.split("\n")[0]).toBe("#griddraw v1 方眼1");
     expect(res.text).toContain("位置(0,0)");
-    expect(res.text).toContain("位置(8,2)");
     expect(res.notes.join()).toContain("平行移動");
+    // 取り込み直すと、全要素が同じ量（+24, +8）だけ動いている
+    const moved = (e: El): El =>
+      e.type === "text"
+        ? { ...e, pos: { x: e.pos.x + 24, y: e.pos.y + 8 } }
+        : e.type === "group"
+          ? e
+          : { ...e, points: e.points.map((p) => ({ x: p.x + 24, y: p.y + 8 })) };
+    const expected = [els[2], { ...els[0], name: "box1" }, { ...els[1], name: "box2" }, els[3]].map(moved);
+    expect(compile(res.text).map(normalize)).toEqual(expected.map(normalize));
+  });
+
+  it("取り込む側の文書のピッチが違っても、同じ pt 座標・幅に戻る", () => {
+    const els: El[] = [box("a", 16, 32, 48, 16), text("t", 16, 64, "既定幅のテキスト"), text("u", 16, 96, "幅を変えたテキスト", { width: 40 })];
+    const res = exportGdl(els, { pitch: PITCH });
+    let n = 0;
+    const other = compileGdl(res.text, 3, 2, () => `e${n++}`);
+    expect(other.ok && other.elements.map(normalize)).toEqual([{ ...els[0], name: "box1" }, els[1], els[2]].map(normalize));
+  });
+
+  it("安全な整数の範囲を超える座標は書き出さず、知らせる", () => {
+    const far = line("l", [[-Number.MAX_SAFE_INTEGER, 0], [Number.MAX_SAFE_INTEGER, 0]]);
+    const res = exportGdl([far], { pitch: PITCH });
+    expect(res.text).toBe("");
+    expect(res.notes.join()).toContain("座標が大きすぎる");
   });
 
   it("名前の無い箱はラベルから名前を作り、重複は番号で区別する", () => {
@@ -135,6 +159,35 @@ describe("GDL 書き出し: 手で直した図", () => {
       .map((l) => l.split(" ")[1]);
     expect(names).toEqual(["Webサーバ1", "Webサーバ1_2", "box1", "box2", "api", "api_2", "矢印"]);
     expect(roundTrip(els)).toHaveLength(els.length);
+  });
+
+  it("取り込み時の字句解析で同じ名前になるものは、重複として扱う", () => {
+    // 全角数字・全角 x は取り込み時に半角へ変換される。変換前の見かけが違っても別名にはならない
+    const els: El[] = [
+      box("a", 0, 0, 32, 16, { label: label("A1") }),
+      box("b", 0, 32, 32, 16, { label: label("A１") }),
+      box("c", 0, 64, 32, 16, { name: "Ｘ軸" }),
+      box("d", 0, 96, 32, 16, { name: "x軸" }),
+      box("e", 0, 128, 32, 16, { label: label("１番") }),
+    ];
+    const res = exportGdl(els, { pitch: PITCH });
+    const names = res.text.split("\n").filter((l) => l.startsWith("箱 ")).map((l) => l.split(" ")[1]);
+    expect(names).toEqual(["A1", "A1_2", "x軸", "x軸_2", "box1"]);
+    expect(compile(res.text)).toHaveLength(els.length);
+  });
+
+  it("上限いっぱいの長さの名前が重複しても、記録できる長さに収める", () => {
+    const long = "あ".repeat(64);
+    const els: El[] = [box("a", 0, 0, 32, 16, { name: long }), box("b", 0, 32, 32, 16, { name: long })];
+    const res = exportGdl(els, { pitch: PITCH });
+    const back = compile(res.text) as ShapeEl[];
+    expect(back.map((e) => e.name)).toEqual([long, "あ".repeat(62) + "_2"]);
+    expect(exportGdl(back, { pitch: PITCH }).text).toBe(res.text);
+  });
+
+  it("文字列の中の CR は改行にそろえる", () => {
+    const back = roundTrip([text("t", 0, 0, "x", { body: { lines: ["1行目\r\n2行目", "3行目\r"], size: "M" } })]);
+    expect((back[0] as TextEl).body.lines).toEqual(["1行目", "2行目", "3行目", ""]);
   });
 
   it("文字列の特殊文字をエスケープする", () => {
@@ -187,6 +240,9 @@ describe("GDL 書き出し: 手で直した図", () => {
     expect(quiet([a, line("l", [[0, 0], [32, 0]])])).toEqual([]);
     expect(quiet([through, a])).toEqual([]);
     expect(quiet([{ ...a, style: { ...a.style, fill: "none" } }, through])).toEqual([]);
+    // 同じグループの中での前後も見る
+    expect(quiet([{ id: "g", type: "group", children: [a, through] }])).toHaveLength(1);
+    expect(quiet([{ id: "g", type: "group", children: [through, a] }])).toEqual([]);
   });
 
   it("書き出せる要素が無ければ空のテキストを返す", () => {
@@ -220,9 +276,30 @@ describe("GDL の名前の記録", () => {
     expect(els.every((e) => isValidEl(e))).toBe(true);
   });
 
-  it("名前が文字列でない・長すぎる保存データは読み込まない", () => {
+  it("要素として有効な名前は、64 文字以下の文字列だけ", () => {
     expect(isValidEl({ ...box("a", 0, 0, 8, 8), name: 1 })).toBe(false);
     expect(isValidEl({ ...box("a", 0, 0, 8, 8), name: "あ".repeat(65) })).toBe(false);
     expect(isValidEl({ ...box("a", 0, 0, 8, 8), name: "あ".repeat(64) })).toBe(true);
+  });
+
+  it("保存データに無効な名前が残っていても、名前だけ捨てて文書は読み込む", () => {
+    const doc = migrateDoc({
+      version: 2,
+      unitPx: 2,
+      pitch: 8,
+      elements: [
+        { ...box("a", 0, 0, 8, 8), name: 1 },
+        { ...box("b", 0, 16, 8, 8), name: "あ".repeat(65) },
+        { ...line("l", [[0, 0], [8, 8]]), name: "線の名前" },
+        { id: "g", type: "group", name: "組", children: [{ ...box("c", 0, 32, 8, 8), name: "web" }, { ...box("d", 0, 48, 8, 8), name: null }] },
+      ],
+    });
+    const names = (els: El[]): unknown[] => els.map((e) => (e.type === "group" ? [e.name, names(e.children)] : (e as { name?: unknown }).name));
+    expect(doc && names(doc.elements)).toEqual([undefined, undefined, undefined, ["組", ["web", undefined]]]);
+  });
+
+  it("名前の無い従来の保存データはそのまま読み込める", () => {
+    const doc = migrateDoc({ version: 2, unitPx: 2, pitch: 8, elements: [box("a", 0, 0, 8, 8), line("l", [[0, 0], [8, 8]])] });
+    expect(doc?.elements).toEqual([box("a", 0, 0, 8, 8), line("l", [[0, 0], [8, 8]])]);
   });
 });
