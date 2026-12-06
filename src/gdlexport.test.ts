@@ -20,11 +20,13 @@ function compile(source: string): El[] {
 }
 
 // id と、意味の変わらない表現の違い（頂点の並び順・省略された既定値）を取り除いて比べる
+// 小 / 中 / 大 は 11 / 14 / 20px の別名。同じ大きさは同じものとして比べる
+const SIZE_PX: Record<string, number> = { S: 11, M: 14, L: 20 };
 function normalize(el: El): unknown {
   if (el.type === "line") return { type: "line", points: el.points, arrowStart: el.arrowStart, arrowEnd: el.arrowEnd, style: el.style };
   if (el.type === "group") return { type: "group", name: el.name, children: el.children.map(normalize) };
   const body = (b: ShapeEl["label"], align: string): unknown =>
-    b && { lines: b.lines, size: b.size, bold: b.bold ?? false, italic: b.italic ?? false, align: b.align ?? align };
+    b && { lines: b.lines, size: SIZE_PX[b.size as string] ?? b.size, bold: b.bold ?? false, italic: b.italic ?? false, align: b.align ?? align };
   if (el.type === "text") {
     return { type: "text", name: el.name, pos: el.pos, width: el.width ?? TEXT_WIDTH_DEFAULT, body: body(el.body, "left"), stroke: el.style.stroke };
   }
@@ -312,5 +314,13 @@ describe("GDL の名前の記録", () => {
   it("名前の無い従来の保存データはそのまま読み込める", () => {
     const doc = migrateDoc({ version: 2, unitPx: 2, pitch: 8, elements: [box("a", 0, 0, 8, 8), line("l", [[0, 0], [8, 8]])] });
     expect(doc?.elements).toEqual([box("a", 0, 0, 8, 8), line("l", [[0, 0], [8, 8]])]);
+  });
+
+  it("px 指定の文字サイズが 小 / 中 / 大 と同じなら語で書き、中（既定）は書かない", () => {
+    const sized = (id: string, y: number, size: number): El => text(id, 0, y, "x", { body: { lines: ["x"], size } });
+    const res = exportGdl([sized("a", 0, 11), sized("b", 8, 14), sized("c", 16, 20), sized("d", 24, 13)], { pitch: PITCH });
+    expect(res.text.split("\n").filter((l) => l.startsWith("テキスト")).map((l) => l.split(" ").slice(3).join(" "))).toEqual([
+      "文字小", "", "文字大", "文字13",
+    ]);
   });
 });

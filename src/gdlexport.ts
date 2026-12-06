@@ -42,6 +42,7 @@ const FILL_WORD = invert(FILL_NAMES);
 const WIDTH_WORD: Record<number, string> = { 1: "線細", 3: "線太" };
 const DASH_WORD: Record<string, string> = { dashed: "破線", dotted: "点線" };
 const SIZE_WORD: Record<string, string> = { S: "文字小", L: "文字大" };
+const SIZE_ALIAS: Record<number, string> = { 11: "S", 14: "M", 20: "L" };
 const ALIGN_WORD: Record<string, string> = { left: "寄せ左", center: "寄せ中", right: "寄せ右" };
 const LABEL_POS_WORD: Record<string, string> = { top: "ラベル上", bottom: "ラベル下", left: "ラベル左", right: "ラベル右" };
 const FALLBACK_NAME = { shape: "box", text: "text", group: "group" } as const;
@@ -282,8 +283,10 @@ export function exportGdl(elements: readonly El[], doc: Pick<Doc, "pitch">): Gdl
   };
   const textMods = (body: TextBody, defaultAlign: "left" | "center"): string[] => {
     const mods: string[] = [];
-    if (typeof body.size === "number") mods.push(`文字${body.size}`);
-    else if (SIZE_WORD[body.size]) mods.push(SIZE_WORD[body.size]);
+    // px 指定でも 小 / 中 / 大 と同じ大きさ（11 / 14 / 20px）なら語で書く。中は既定なので書かない
+    const size = typeof body.size === "number" ? (SIZE_ALIAS[body.size] ?? body.size) : body.size;
+    if (typeof size === "number") mods.push(`文字${size}`);
+    else if (SIZE_WORD[size]) mods.push(SIZE_WORD[size]);
     if (body.bold) mods.push("太字");
     if (body.italic) mods.push("斜体");
     const align = body.align ?? defaultAlign;
