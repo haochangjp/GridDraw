@@ -66,6 +66,7 @@ export type ShapeEl = {
   kind?: ShapeKind;
   label?: TextBody;
   labelPos?: LabelPos; // 省略時は center
+  name?: string; // GDL 上の名前（取り込み時に記録し、GDL 書き出しで再利用する。表示には使わない）
   style: Style;
 };
 
@@ -79,6 +80,7 @@ export type TextEl = {
   pos: GridPt;
   body: TextBody;
   width?: number; // 折り返し幅（pt）。省略時は既定幅
+  name?: string; // GDL 上の名前（ShapeEl.name と同じ）
   style: Style;
 };
 
@@ -86,6 +88,7 @@ export type GroupEl = {
   id: string;
   type: "group";
   children: El[];
+  name?: string; // GDL 上の名前（ShapeEl.name と同じ）
 };
 
 export type El = LineEl | ShapeEl | TextEl | GroupEl;
@@ -232,6 +235,8 @@ function isValidBody(b: unknown): boolean {
   );
 }
 
+export const NAME_MAX = 64; // GDL 上の名前の最大長（文字数）
+
 const LABEL_POSITIONS: readonly string[] = ["center", "top", "bottom", "left", "right"];
 
 // seen を渡すと Doc 全体での id 一意性も検証する（重複 id は updateElDeep が複数要素を
@@ -243,6 +248,9 @@ export function isValidEl(e: unknown, seen?: Set<string>): boolean {
     if (seen.has(t.id)) return false;
     seen.add(t.id);
   }
+  // GDL 上の名前は任意。一意性や識別子としての妥当性は書き出し側で補正するので、ここでは型と長さだけ見る
+  const name = (t as { name?: unknown }).name;
+  if (name !== undefined && (typeof name !== "string" || name.length > NAME_MAX)) return false;
   switch (t.type) {
     case "line":
       return (

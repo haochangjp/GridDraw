@@ -60,6 +60,7 @@ import { isSimplePolygon } from "./geometry";
 import { resolveDblClickTarget } from "./dblclick";
 import { History } from "./history";
 import { compileGdl, fixIdCollisions, isGdlText } from "./gdl";
+import { exportGdl } from "./gdlexport";
 import { HELP_OPEN_KEY, MOVE_TXN_MS, STATUS_MS, ZOOM_MAX, ZOOM_MIN } from "./config";
 
 // 保存先ファイルが無いときのタブタイトル（index.html の <title> と同じ）
@@ -251,6 +252,7 @@ export class App {
     this.bindButton("btn-save", () => void this.saveFile(false));
     this.bindButton("btn-save-as", () => void this.saveFile(true));
     this.bindButton("btn-png", () => void this.copyPngToClipboard());
+    this.bindButton("btn-gdl", () => void this.copyGdlToClipboard());
     this.bindButton("btn-undo", () => this.undo());
     this.bindButton("btn-redo", () => this.redo());
     this.bindButton("btn-zoom", () => this.resetZoom());
@@ -586,6 +588,11 @@ export class App {
     if (ctrl && key === "x") {
       e.preventDefault();
       this.cutSelection();
+      return;
+    }
+    if (ctrl && e.shiftKey && key === "e") {
+      e.preventDefault();
+      void this.copyGdlToClipboard();
       return;
     }
     if (ctrl && key === "v") {
@@ -1393,6 +1400,36 @@ export class App {
 
   // GDL の取り込み（言語仕様書 §6）。全か無か: 1 つでもエラーがあれば何も描かず全件表示する。
   // 成功時は 1 トランザクション（Ctrl+Z 一発で取消）＋全選択。
+  // GDL の書き出し（言語仕様書 §12）。選択があれば選択部分、無ければ図全体を GDL のテキストにしてコピーする。
+  // GDL で表せない要素や失われる情報があるときは、黙って落とさずダイアログで知らせる。
+  private async copyGdlToClipboard(): Promise<void> {
+    if (this.mode === "draw") {
+      this.status("描線中は GDL コピーできません（Enter で確定 / Esc で取消してから）");
+      return;
+    }
+    const selected = this.selectedElements(); // Z 順（取り込み直したときの前後関係を保つ）
+    const res = exportGdl(selected.length ? selected : this.doc.elements, this.doc);
+    const noteText = res.notes.map((n) => "・" + n).join("\n");
+    if (!res.text) {
+      if (res.notes.length) window.alert("GDL にできる要素がありませんでした:\n" + noteText);
+      this.status(res.notes.length ? "GDL にできる要素がありません" : "コピーする要素がありません");
+      return;
+    }
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error("Clipboard API が使えません");
+      await navigator.clipboard.writeText(res.text);
+    } catch (err) {
+      console.warn(err);
+      downloadBlob(new Blob([res.text], { type: "text/plain" }), "griddraw.gdl.txt");
+      this.status("クリップボードが使えないため GDL をダウンロードしました");
+      if (res.notes.length) window.alert("GDL に書き出せなかった点があります:\n" + noteText);
+      return;
+    }
+    const scope = selected.length ? "選択部分" : "図全体";
+    this.status(`${scope}を GDL でコピーしました（${res.count} 要素${res.notes.length ? "・注意あり" : ""}）`);
+    if (res.notes.length) window.alert("GDL をコピーしましたが、図と一致しない点があります:\n" + noteText);
+  }
+
   private importGdl(text: string): void {
     const res = compileGdl(text, this.doc.pitch, this.doc.unitPx, () => newId());
     if (!res.ok) {
