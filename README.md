@@ -12,6 +12,18 @@
 - **テキストで図を書ける（GDL）**: 図を記述する簡易言語 GDL を貼り付けると図になる。生成 AI に図を書かせる用途を想定（[GDL早見表.md](GDL早見表.md) を AI に渡す）
 - **サーバ不要**: ブラウザだけで動く。図のデータは外部へ送信されず、ブラウザ内と手元のファイルにのみ保存される
 
+## 例
+
+[examples/](examples/) に、GDL で書いた図の例がある。`.gdl` の中身をコピーして GridDraw の画面に貼り付ける（Ctrl+V）と図になる。`.svg` は GridDraw で開いて再編集できる。
+
+| 例 | GDL | SVG |
+|---|---|---|
+| Web システム構成図（3 層構成） | [01_web.gdl](examples/01_web.gdl) | [01_web.svg](examples/01_web.svg) |
+| OAuth 2.0 認可コードフロー | [02_oauth.gdl](examples/02_oauth.gdl) | [02_oauth.svg](examples/02_oauth.svg) |
+| GridDraw の仕組み | [03_griddraw.gdl](examples/03_griddraw.gdl) | [03_griddraw.svg](examples/03_griddraw.svg) |
+
+![GridDraw の仕組み](examples/03_griddraw.png)
+
 ## ドキュメント
 
 | ファイル | 内容 |
