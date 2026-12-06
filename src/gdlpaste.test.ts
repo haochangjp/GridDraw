@@ -23,7 +23,14 @@ Object.defineProperty(globalThis, "requestAnimationFrame", { configurable: true,
 let osClipboard = "";
 Object.defineProperty(globalThis, "navigator", {
   configurable: true,
-  value: { clipboard: { readText: async () => osClipboard } },
+  value: {
+    clipboard: {
+      readText: async () => osClipboard,
+      writeText: async (text: string) => {
+        osClipboard = text;
+      },
+    },
+  },
 });
 
 // 時刻は呼ぶたびに進める（同一ミリ秒内の操作で新旧が付かなくなるのを避ける）
@@ -32,7 +39,7 @@ vi.spyOn(Date, "now").mockImplementation(() => (clock += 10));
 
 const { App } = await import("./controller");
 
-type Internals = { paste(): Promise<void>; copySelection(): void; cutSelection(): void };
+type Internals = { paste(): Promise<void>; copySelection(): void; cutSelection(): void; copyGdlToClipboard(): Promise<void> };
 
 const GDL2 = '#griddraw v1\n箱 a = 長方形 4x4 位置(2,2) "A"\n箱 b = 長方形 4x4 位置(10,2) "B"';
 const GDL3 = GDL2 + '\n箱 c = 長方形 4x4 位置(18,2) "C"';
@@ -117,5 +124,41 @@ describe("GDL の貼り付けとアプリ内コピー", () => {
     osClipboard = "ただのテキスト";
     await internals.paste();
     expect(count()).toBe(3);
+  });
+
+  it("GDL でコピーし直したら、以前のアプリ内コピーより GDL を優先して貼り付ける", async () => {
+    const { app, internals, count } = makeApp();
+    await internals.copyGdlToClipboard(); // 空の図では何もコピーしない
+    expect(osClipboard).toBe("");
+
+    osClipboard = GDL2;
+    await internals.paste();
+    app.selection = [];
+    await internals.copyGdlToClipboard();
+    const exported = osClipboard;
+    expect(exported).toContain("箱 a = 長方形 4x4 位置(2,2)");
+
+    // 書き出した GDL を貼り付け、アプリ内コピーをしてから、同じ内容をもう一度 GDL でコピーする
+    await internals.paste();
+    expect(count()).toBe(4);
+    app.selection = [app.doc.elements[0].id];
+    internals.copySelection();
+    app.selection = app.doc.elements.slice(0, 2).map((e) => e.id);
+    await internals.copyGdlToClipboard();
+    expect(osClipboard).toBe(exported);
+    await internals.paste();
+    expect(count()).toBe(6); // アプリ内コピーの 1 要素ではなく、GDL の 2 要素
+  });
+
+  it("GDL でコピーした後にアプリ内でコピーしたら、次の貼り付けはアプリ内でコピーした要素になる", async () => {
+    const { app, internals, count } = makeApp();
+    osClipboard = GDL2;
+    await internals.paste();
+    app.selection = [];
+    await internals.copyGdlToClipboard(); // 取り込んだものと同じ内容でも、初めて見る内容でも同じ扱い
+    app.selection = [app.doc.elements[0].id];
+    internals.copySelection();
+    await internals.paste();
+    expect(count()).toBe(3); // GDL（2 要素）ではなく、最後にコピーした 1 要素
   });
 });

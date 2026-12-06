@@ -229,7 +229,7 @@ body {
 
 /* 幅が狭いとボタンの文字が折り返すので、アプリ名は幅に余裕があるときだけ出す。
    バージョンは、どの版を開いているか確認できるよう常に出す */
-@media (max-width: 1040px) {
+@media (max-width: 1100px) {
   .app-name,
   .app-title + .sep {
     display: none;

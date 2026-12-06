@@ -17,6 +17,7 @@ import {
   stripXmlInvalid,
   isValidTextSize,
   type TextSize,
+  NAME_MAX,
 } from "./model";
 import { FONT_SIZE_MAX, FONT_SIZE_MIN } from "./config";
 
@@ -37,7 +38,7 @@ function table<T>(entries: Record<string, T>): Record<string, T> {
   return Object.assign(Object.create(null), entries);
 }
 
-const SHAPE_KIND_NAMES: Record<string, ShapeKind> = table({
+export const SHAPE_KIND_NAMES: Record<string, ShapeKind> = table({
   長方形: "polygon",
   楕円: "ellipse",
   円柱: "cylinder",
@@ -45,7 +46,7 @@ const SHAPE_KIND_NAMES: Record<string, ShapeKind> = table({
   右中括弧: "brace-right",
 });
 
-const STROKE_NAMES: Record<string, string> = table({
+export const STROKE_NAMES: Record<string, string> = table({
   黒: "#111827",
   灰: "#6b7280",
   青: "#2563eb",
@@ -54,7 +55,7 @@ const STROKE_NAMES: Record<string, string> = table({
   橙: "#ea580c",
 });
 
-const FILL_NAMES: Record<string, string> = table({
+export const FILL_NAMES: Record<string, string> = table({
   白: "#ffffff",
   透明: "none",
   淡青: "#dbeafe",
@@ -152,6 +153,23 @@ const UNCLOSED_MESSAGE = '文字列が閉じられていません（"…" また
 // 識別子: ひらがな・カタカナ（長音ー含む）・漢字・英字・数字・_。数字始まりは不可（§2.4）。
 function isId(t: Tok | undefined): t is Tok {
   return !!t && !t.s && /^(?![\p{N}])[\p{L}\p{N}_]+$/u.test(t.v) && !RESERVED.has(t.v);
+}
+
+// 名前として使える文字列か（書き出し側が名前を決めるときに使う）
+export function isGdlId(name: string): boolean {
+  return isId({ v: name, s: false });
+}
+
+// 文字列の外側に書いた語が、取り込み時の字句解析でどう読まれるか（全角数字 → 半角 など。§2.2）。
+// 書き出し側は、この変換後の形で名前の妥当性と重複を判定する（変換前は別でも、読むと同じ名前になるものがある）
+export function normalizeGdlWord(word: string): string {
+  return Array.from(word, (c) => NORMALIZE_MAP.get(c) ?? c).join("");
+}
+
+// 取り込んだ要素に GDL 上の名前を記録する。長すぎる名前は記録しない（保存データの検証上限。model.NAME_MAX）
+function withName<T extends El>(el: T, name: string): T {
+  if (el.type !== "line" && name.length <= NAME_MAX) el.name = name;
+  return el;
 }
 
 // ---- 内部状態 ----
@@ -917,6 +935,7 @@ export function compileGdl(source: string, pitch: number, unitPx: number, idFact
         // 二層契約（§9）: GDL 生成物は既定値も明示保存する
         shapeEl.labelPos = mod.labelPos ?? "center";
       }
+      withName(shapeEl, name.v);
       els.set(name.v, shapeEl);
       top.push(shapeEl);
       continue;
@@ -1001,6 +1020,7 @@ export function compileGdl(source: string, pitch: number, unitPx: number, idFact
         continue;
       }
       if (name) {
+        withName(el, name);
         els.set(name, el);
       }
       top.push(el); // id 無しテキストは参照不可（名前がない）だが、El はトップレベルに保持する
@@ -1195,6 +1215,7 @@ export function compileGdl(source: string, pitch: number, unitPx: number, idFact
         type: "group",
         children: memberEls,
       };
+      withName(el, name.v);
       els.set(name.v, el);
       // 子要素をトップレベルから取り除き、組をそのソース行位置（末尾）に挿入する
       for (const me of memberEls) {
